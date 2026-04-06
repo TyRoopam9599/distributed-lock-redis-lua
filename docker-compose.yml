@@ -1,0 +1,85 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# docker-compose.yml — Redis Distributed Lock Demo
+# ─────────────────────────────────────────────────────────────────────────────
+#
+# Spins up two services:
+#   redis  — the shared lock store
+#   app    — the Node.js demo, depends on redis being healthy first
+#
+# Usage:
+#   docker compose up --build       # first run (compiles image)
+#   docker compose up               # subsequent runs
+#   docker compose down -v          # stop + remove volumes
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Redis ──────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    # alpine variant: ~30 MB vs ~110 MB for the full Debian image.
+    container_name: table-lock-redis
+
+    ports:
+      # Host port 6380 → container port 6379.
+      # 6379 is already taken by the local Redis running on the host, so we
+      # offset by one.  From the host: `redis-cli -p 6380`
+      # The app container always uses the internal network name (redis:6379)
+      # so this host mapping is for dev tooling only — not the app itself.
+      # In production, remove this block entirely to keep Redis off the public
+      # network interface.
+      - "6380:6379"
+
+    # Persist data across container restarts.  Not strictly necessary for this
+    # demo (locks are ephemeral by design), but good hygiene to show readers.
+    volumes:
+      - redis_data:/data
+
+    # Healthcheck: Redis responds to PING with PONG.  The app service below
+    # uses `condition: service_healthy` so it won't start until Redis is ready.
+    # Senior note: Without this, the Node process starts and fires its first
+    #   eval() before Redis has finished binding to the port — exactly the
+    #   same race condition the distributed lock is designed to prevent, but
+    #   at the infrastructure level.
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
+
+  # ── Application ────────────────────────────────────────────────────────────
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Target the final runtime stage — not the builder.
+      target: runtime
+
+    container_name: table-lock-app
+
+    # Injected at runtime so the app resolves Redis by its Compose service name
+    # ("redis"), not "localhost".  Inside a Compose network, each service is
+    # reachable via its service name as the DNS hostname.
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - LOCK_TTL_MS=${LOCK_TTL_MS:-5000}
+
+    # Optionally override from a .env file on the host.
+    env_file:
+      - path: .env
+        required: false  # skip gracefully if .env is absent (e.g., in CI)
+
+    depends_on:
+      redis:
+        # Hard dependency: Compose waits for redis to pass its healthcheck
+        # before starting the app container.
+        condition: service_healthy
+
+    # Restart policy: "no" is correct for a demo script that runs to
+    # completion.  For a long-running API server, use "unless-stopped".
+    restart: "no"
+
+volumes:
+  # Named volume so Redis data survives `docker compose down` (but not `down -v`).
+  redis_data:

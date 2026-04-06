@@ -1,0 +1,20 @@
+{
+  "name": "redis-distributed-lock",
+  "version": "1.0.0",
+  "description": "Distributed lock for restaurant table booking using Redis + Lua",
+  "main": "lockManager.js",
+  "scripts": {
+    "start": "ts-node lockManager.ts",
+    "build": "tsc",
+    "start:prod": "node dist/lockManager.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "ioredis": "^5.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  }
+}
